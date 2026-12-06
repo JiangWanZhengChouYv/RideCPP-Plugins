@@ -1,0 +1,14 @@
+{
+  "id": "com.ridecpp.spacetime",
+  "name": "时空分析",
+  "version": "1.0.0",
+  "author": "RideCPP",
+  "description": "右侧面板实时显示时间复杂度和能承受的数据范围，并指出是哪一行拖慢的。",
+  "repository": "https://github.com/JiangWanZhengChouYv/RideCPP-Plugins",
+  "entry": "spacetime",
+  "download": {
+    "url": "https://github.com/JiangWanZhengChouYv/RideCPP-Plugins/releases/download/plugin-spacetime-1.0.0/spacetime.zip",
+    "sha256": "2ac9fd84f131d5c05719672c7bb60ab2abda89fba4c1afc9f07a08565bbbea6f"
+  },
+  "capabilities": ["ui", "command"]
+}
