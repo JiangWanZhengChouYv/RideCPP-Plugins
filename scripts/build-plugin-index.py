@@ -31,7 +31,7 @@ ID_MUST_CONTAIN_ALNUM = re.compile(r"[a-z0-9]")
 SEMVER_PATTERN = re.compile(r"^\d+\.\d+\.\d+$")
 HEX64_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
-KNOWN_CAPABILITIES = {"command", "theme", "language", "formatter", "build"}
+KNOWN_CAPABILITIES = {"command", "theme", "language", "formatter", "build", "ui"}
 
 
 class Problem(Exception):
