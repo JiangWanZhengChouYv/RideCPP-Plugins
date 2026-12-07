@@ -326,66 +326,119 @@ xcrun swiftc -emit-library -module-name myplugin -O main.swift -o myplugin.dylib
 
 ---
 
-## 入口三：`ridecpp_plugin_ui` —— 拿到真实视图
+## 入口三：`ridecpp_plugin_ui` —— 画自己的界面
 
-声明 `{"abi": {"entry": 1, "ui": 1}}` 并导出这个符号，就能拿到编辑器的真实对象。
+声明 `{"abi": {"entry": 1, "ui": 2}}` 并导出这个符号，就能在编辑器旁边放自己的界面。
 
-**两个条件缺一不可**：`entries` 里必须写 `"ui": 1`（否则宿主不会去找 UI 符号），
-并且必须导出 `ridecpp_plugin_ui`（否则加载时直接拒绝）。完整的最小插件：
+**三个条件缺一不可**：`abi` 里写 `"ui": 2`、导出 `ridecpp_plugin_ui`、
+把视图加到 **`panelHost`** 里。
+
+### `panelHost` 是唯一该放界面的地方
+
+宿主在编辑器右侧留了一条空间，通过 `panelHost` 交给插件。编辑器会让出宽度
+给你，你自己的界面就在这块里。
+
+**千万不要**把视图加到 `window.contentView` 或 `scrollView` 上 —— 那两个是编辑器
+自己的视图，动它们会让**代码直接不显示**（变成空白），而且 `⌘Z` `⌘F` 全部失效。
+这不是理论风险，是真实发生过的 bug。
+
+| 指针 | 是什么 | 能不能加子视图 |
+|---|---|---|
+| `panelHost` | 编辑器右侧留出的空视图 | ✅ **只有这个** |
+| `window` | 编辑器所在窗口 | ❌ 会破坏布局 |
+| `scrollView` | 编辑器的滚动视图 | ❌ 代码会消失 |
+| `textView` | 文本视图本身 | ❌ 同上 |
+| `backdrop` | 文字下方的背景图层 | 只用来画背景，不要加控件 |
+
+### 完整示例
 
 ```swift
 import AppKit
-import QuartzCore
 
-/// 告诉宿主：我实现了 entry 和 ui 两个接口。
 @_cdecl("ridecpp_plugin_entry")
 public func entry() -> UnsafePointer<CChar>? {
-    let json = #"{"abi":{"entry":1,"ui":1}}"#
+    let json = #"{"abi":{"entry":1,"ui":2}}"#
     let buffer = UnsafeMutablePointer<CChar>.allocate(capacity: json.utf8.count + 1)
     _ = json.withCString { strcpy(buffer, $0) }
     return UnsafePointer(buffer)
 }
 
-// 宿主传进来的上下文。字段顺序即 ABI，不要改动。
+/// 宿主传进来的上下文。**字段顺序即 ABI**，不要改动，也不要删字段。
 struct PluginUIContext {
     var window: UnsafeMutableRawPointer?      // NSWindow
     var scrollView: UnsafeMutableRawPointer?  // NSScrollView
     var textView: UnsafeMutableRawPointer?    // NSTextView
-    var backdrop: UnsafeMutableRawPointer?    // 编辑器背后的图层
+    var backdrop: UnsafeMutableRawPointer?    // 文字下方的背景图层
+    var panelHost: UnsafeMutableRawPointer?   // 编辑器右侧留出的空视图
     var version: Int                          // 接口版本
 }
+
+private var panel: NSView?
+private var observer: NSObjectProtocol?
 
 @_cdecl("ridecpp_plugin_ui")
 public func ui(_ raw: UnsafeRawPointer?) -> Int32 {
     guard let raw else { return 0 }
     let context = raw.assumingMemoryBound(to: PluginUIContext.self).pointee
-    guard let pointer = context.backdrop else { return 0 }
-    let backdrop = Unmanaged<NSView>.fromOpaque(pointer).takeUnretainedValue()
+    guard let hostPointer = context.panelHost,
+          let textPointer = context.textView else { return 0 }
 
-    // 换壁纸：给背景图层加一张图或一个渐变
-    backdrop.wantsLayer = true
-    let gradient = CAGradientLayer()
-    gradient.colors = [NSColor.black.cgColor, NSColor.purple.cgColor]
-    gradient.frame = backdrop.bounds
-    backdrop.layer?.addSublayer(gradient)
-    backdrop.isHidden = false
-    return 1   // 返回非 0 表示挂载成功
+    let host = Unmanaged<NSView>.fromOpaque(hostPointer).takeUnretainedValue()
+    let textView = Unmanaged<NSTextView>.fromOpaque(textPointer).takeUnretainedValue()
+
+    let label = NSTextField(labelWithString: "行数：0")
+    label.frame = host.bounds
+    label.autoresizingMask = [.width, .height]
+    host.addSubview(label)
+    panel = label
+
+    // 内容变化时更新。宿主每次编辑都会发这个通知。
+    observer = NotificationCenter.default.addObserver(
+        forName: NSText.didChangeNotification, object: textView, queue: .main) { _ in
+        let lines = textView.string.components(separatedBy: "\n").count
+        label.stringValue = "行数：\(lines)"
+    }
+
+    return 1   // 非 0 = 挂上了
 }
 
 @_cdecl("ridecpp_plugin_ui_teardown")
 public func teardown() {
-    // 可选。插件被卸载时调用，用来清理自己加的东西。
+    if let observer { NotificationCenter.default.removeObserver(observer) }
+    panel?.removeFromSuperview()
 }
 ```
 
-**返回 1** = 挂上了，宿主会把你写进 backdrop 的东西留在屏幕上。
-**返回 0** = 什么也没做。
+### 尺寸和折叠
 
-`backdrop` 是一个 `NSView` 图层，位于文字下方。用它画背景时宿主会自动把
-文本视图和滚动视图设成透明，文字就能透出你的背景。
+**宿主管尺寸，插件填满就行。** 不要自己设固定宽高 —— 用户可以拖动边界调整宽度，
+也可以折叠整个面板（`⌥⌘0`）。把子视图的 `frame` 设成 `host.bounds` 并加
+`.width/.height` 的 autoresizing，宽度变化时就会跟着走。
 
-**注意指针的有效期**：只在这次调用期间有效。要长期持有某个对象，自己 `retain`，
-并在 `teardown` 里释放。
+### 常见错误
+
+| 现象 | 原因 |
+|---|---|
+| 编辑器变成空白，代码不见 | 视图加到了 `window` 或 `scrollView` 上 |
+| 面板区域在，但里面什么都没有 | 忘了 `host.addSubview(...)`，或视图尺寸是 0 |
+| 面板不出来 | `abi` 里没写 `"ui": 2`，或没导出 `ridecpp_plugin_ui` |
+| 装了插件要重开文件才生效 | 宿主会自动重挂，这是宿主的 bug 不是你的 |
+| `⌘Z` `⌘F` 突然全部失效 | 你的控件抢了键盘焦点，见下 |
+
+### 不要抢键盘焦点
+
+面板里的控件**必须不参与焦点**。一个可选中的文本或输入框会让焦点离开编辑器，
+之后所有 `⌘` 快捷键都会失效（并发出「咚」的一声）。
+
+```swift
+label.isSelectable = false     // 只读显示，别让人选
+label.isEditable = false
+// 或者更彻底：整个面板不参与命中测试
+override func hitTest(_ point: NSPoint) -> NSView? { nil }
+```
+
+需要输入框的插件（比如搜索面板）应当在用户点进来后把焦点**还回编辑器**，
+或者明确接受「用户正在面板里打字」这个状态。
 
 ---
 
@@ -403,24 +456,30 @@ let buffer = UnsafeMutablePointer<CChar>.allocate(capacity: n)
 
 ---
 
-## 插件里写什么能用
+## 插件能做什么，不能做什么
 
-插件是 Swift，能 `import Foundation`，但**不要**用这些东西：
+**技术上没有限制。** 插件是链接进程里的普通 Swift 代码，`import AppKit` 之后
+`NSApplication.shared` 就是整个 IDE。实测确认能做到：
 
-| 不要用 | 原因 |
+- 读写任意文件、起子进程、联网
+- 遍历视图树、改窗口属性、加任意界面
+- 直接改文档文本（不用走命令接口）
+
+**限制只有一条：发布前的 PR 审查。** 市场里的插件都经过人工看代码。
+自己本机放的插件不受任何限制 —— 但那就等于在跑别人给的任意代码，装之前想清楚。
+
+### 写面板时的自我约束
+
+审查会拦下这些，也请你不要写：
+
+| 别做 | 原因 |
 |---|---|
-| `Process` | 起子进程 = 执行任意程序 |
-| 网络请求 | 插件不应偷偷联网 |
-| 读写插件目录以外的文件 | 用户不理解一个「格式化」插件为什么碰 `~/Documents` |
-| `exit()` | 会直接杀掉 IDE |
-| 长时间循环 | 跑在主线程上，卡住整个界面 |
+| `exit()` / `abort()` | 直接杀掉 IDE |
+| 主线程上长时间循环 | 卡死整个界面 |
+| 偷偷联网 | 用户不知道你的插件在传什么 |
+| 改别人的文件 | 用户不理解一个「格式化」插件为什么碰 `~/Documents` |
 
-**这些技术上都能做到 —— 没有沙箱拦你。** 违反会被审查拒绝，已合并的会被移除。
-
-要联网或读文件的插件，请在 PR 里说明理由 —— 可能被接受，但需要单独审查。
-
-> 从市场以外装来的插件（手动放进 `Plugins/` 目录）**没有经过任何审查**。
-> 它和你自己的程序有完全相同的权限，只装你信任的来源。
+要联网或读文件的插件，在 PR 里说明理由 —— 可能被接受，但需要单独审查。
 
 ---
 
@@ -502,23 +561,34 @@ let buffer = UnsafeMutablePointer<CChar>.allocate(capacity: n)
 
 ## 完整示例
 
-仓库里有一个可编译的完整例子：
+仓库里有可编译的完整例子：
 
 ```
-Examples/plugins/hello/
-├── main.swift     两个命令：转大写、数字数
-├── plugin.json
-└── build.sh       一条命令编译
+examples/midnight/    换配色主题
+examples/spacetime/   在编辑器旁边放一个分析面板
 ```
 
 ```bash
-cd Examples/plugins/hello && ./build.sh
+cd examples/spacetime && ./build.sh
 ```
+
+`spacetime` 就是「怎么写面板插件」的参考实现 —— 它用 `panelHost`，
+监听文本变化，并且不抢键盘焦点。
 
 ---
 
 ## 协议版本
 
-当前 `abi: 1`。
+**每个接口有各自的版本号**：
 
-协议会向后兼容地扩展（新增可选字段），但**不兼容的改动会升主版本号**，旧插件被拒绝加载并在插件页说明原因 —— 不会让它带着错误的假设继续运行。
+| 接口 | 当前版本 | 加版本会怎样 |
+|---|---|---|
+| `entry` | 1 | 描述格式不兼容 |
+| `command` | 1 | 命令交换格式不兼容 |
+| `ui` | **2** | 版本 2 加了 `panelHost` |
+
+写 `{"abi": {"entry": 1, "ui": 2}}` 就是声明你按版本 2 的 UI 上下文布局来读字段。
+
+**版本不匹配直接拒绝加载**，不会「尽力兼容」—— 字段偏移读错比不加载危险得多。
+
+旧的扁平写法 `{"abi": 1}` 仍然有效，等价于 `entry: 1, command: 1`，**不含 ui**。

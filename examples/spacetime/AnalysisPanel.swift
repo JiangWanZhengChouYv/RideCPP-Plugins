@@ -42,12 +42,23 @@ final class AnalysisPanel: NSView {
         list.textColor = .secondaryLabelColor
         list.maximumNumberOfLines = 0
         list.lineBreakMode = .byWordWrapping
-        list.isSelectable = true
+        // Not selectable: a selectable label takes focus when clicked, and focus leaving
+        // the editor is what makes Cmd-Z and Cmd-F stop working. The panel is a read-only
+        // display, so there is nothing to select from it anyway.
+        list.isSelectable = false
 
         for view in [title, summary, advice, list] { addSubview(view) }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// The panel is display-only: it must never take part in the responder chain or
+    /// handle a click. A text field inside a panel that accepts focus swallows the first
+    /// click and can leave the editor without focus — after which every menu shortcut
+    /// beeps, because there is no responder for it.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { false }
+    override var acceptsFirstResponder: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override var isFlipped: Bool { true }
 
