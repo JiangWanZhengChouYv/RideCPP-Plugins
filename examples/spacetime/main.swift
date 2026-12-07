@@ -8,6 +8,9 @@ struct PluginUIContext {
     var scrollView: UnsafeMutableRawPointer?
     var textView: UnsafeMutableRawPointer?
     var backdrop: UnsafeMutableRawPointer?
+    /// Empty view beside the editor, sized by the host. This is the only place a plugin
+    /// should put a panel.
+    var panelHost: UnsafeMutableRawPointer?
     var version: Int
 }
 
@@ -41,10 +44,10 @@ public func ridecppPluginEntry() -> UnsafePointer<CChar>? {
 public func ridecppPluginUI(_ raw: UnsafeRawPointer?) -> Int32 {
     guard let raw else { return 0 }
     let context = raw.assumingMemoryBound(to: PluginUIContext.self).pointee
-    guard let windowPointer = context.window,
+    guard let panelPointer = context.panelHost,
           let textPointer = context.textView else { return 0 }
 
-    let window = Unmanaged<NSWindow>.fromOpaque(windowPointer).takeUnretainedValue()
+    let host = Unmanaged<NSView>.fromOpaque(panelPointer).takeUnretainedValue()
     let textView = Unmanaged<NSTextView>.fromOpaque(textPointer).takeUnretainedValue()
     let key = ObjectIdentifier(textView)
 
@@ -52,14 +55,13 @@ public func ridecppPluginUI(_ raw: UnsafeRawPointer?) -> Int32 {
     // again whenever the plugin is reloaded.
     State.shared.panels[key]?.removeFromSuperview()
 
-    // The window's content view *is* the editor's scroll view here, so the panel goes
-    // into the scroll view's clip view — the part that does not scroll — and is placed
-    // by frame in that space. Pinning to the document view would make it scroll away.
-    guard let clip = window.contentView else { return 0 }
+    // The host owns this strip and has already reserved width for it. Adding to the
+    // window or the scroll view instead broke the text layout — the editor went blank —
+    // so this view, and nothing else, is where a panel goes.
     let panel = AnalysisPanel(frame: .zero)
-    clip.addSubview(panel)
-    panel.frame = NSRect(x: clip.bounds.maxX - 252, y: 12, width: 240, height: 280)
-    panel.autoresizingMask = [.minXMargin]
+    host.addSubview(panel)
+    panel.frame = host.bounds
+    panel.autoresizingMask = [.width, .height]
     State.shared.panels[key] = panel
 
     /// Re-analyses after a short pause, so typing does not trigger a scan per key.
@@ -85,7 +87,6 @@ public func ridecppPluginUI(_ raw: UnsafeRawPointer?) -> Int32 {
     }
     State.shared.observers[key] = observer
 
-    window.title = window.title
     return 1
 }
 
