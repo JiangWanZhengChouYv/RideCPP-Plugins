@@ -1,0 +1,9 @@
+{
+  "id": "com.ridecpp.trace",
+  "name": "推演",
+  "version": "0.1.0",
+  "author": "RideCPP",
+  "entry": "trace",
+  "description": "单步运行 C++，查看执行行、数组、变量和调用栈，回看已记录的步骤。",
+  "capabilities": ["ui"]
+}

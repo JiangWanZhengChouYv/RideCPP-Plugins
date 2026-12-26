@@ -24,9 +24,10 @@ permissions:
   contents: write
 
 jobs:
+  # Registry checks and index publication need only Python, Git and gh.
   validate:
     name: 校验插件注册
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -56,7 +57,7 @@ jobs:
   publish:
     name: 发布索引
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
