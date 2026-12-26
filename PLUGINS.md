@@ -328,9 +328,9 @@ xcrun swiftc -emit-library -module-name myplugin -O main.swift -o myplugin.dylib
 
 ## 入口三：`ridecpp_plugin_ui` —— 画自己的界面
 
-声明 `{"abi": {"entry": 1, "ui": 2}}` 并导出这个符号，就能在编辑器旁边放自己的界面。
+声明 `{"abi": {"entry": 1, "ui": 1}}` 并导出这个符号，就能在编辑器旁边放自己的界面。
 
-**三个条件缺一不可**：`abi` 里写 `"ui": 2`、导出 `ridecpp_plugin_ui`、
+**三个条件缺一不可**：`abi` 里写 `"ui": 1`、导出 `ridecpp_plugin_ui`、
 把视图加到 **`panelHost`** 里。
 
 ### `panelHost` 是唯一该放界面的地方
@@ -357,7 +357,7 @@ import AppKit
 
 @_cdecl("ridecpp_plugin_entry")
 public func entry() -> UnsafePointer<CChar>? {
-    let json = #"{"abi":{"entry":1,"ui":2}}"#
+    let json = #"{"abi":{"entry":1,"ui":1}}"#
     let buffer = UnsafeMutablePointer<CChar>.allocate(capacity: json.utf8.count + 1)
     _ = json.withCString { strcpy(buffer, $0) }
     return UnsafePointer(buffer)
@@ -409,6 +409,17 @@ public func teardown() {
 }
 ```
 
+### 多文档与进程清理
+
+[推演的入口](examples/trace/main.swift)示范了按 `ObjectIdentifier(textView)` 保留独立会话。切换标签可能换掉外层容器。再次收到相同编辑器的挂载请求时，把已有面板移到新的 `panelHost`，同步路径和尺寸，避免重复订阅编辑通知。
+
+支持文档生命周期通知的宿主通过 `NotificationCenter.default` 在主线程发送以下通知。两者的 `object` 都是对应的文本视图。
+
+- `RideCPP.pluginEditorDidAttach` 在每次成功挂载后发送，`userInfo["pluginID"]` 指明插件。插件可在 UI 入口注册观察者，收到自己的挂载通知后启用按文档关闭的清理逻辑。
+- `RideCPP.pluginEditorWillClose` 在确认关闭后、移除编辑器前发送。只应结束对应编辑器的任务、移除监听和面板。切换标签不会发送此通知。
+
+旧宿主可能不发通知。管理子进程的插件应准备备用清理机制。全局 `ridecpp_plugin_ui_teardown` 仍需释放所有会话，详见[推演示例](examples/trace/README.md)。
+
 ### 尺寸和折叠
 
 **宿主管尺寸，插件填满就行。** 不要自己设固定宽高 —— 用户可以拖动边界调整宽度，
@@ -421,7 +432,7 @@ public func teardown() {
 |---|---|
 | 编辑器变成空白，代码不见 | 视图加到了 `window` 或 `scrollView` 上 |
 | 面板区域在，但里面什么都没有 | 忘了 `host.addSubview(...)`，或视图尺寸是 0 |
-| 面板不出来 | `abi` 里没写 `"ui": 2`，或没导出 `ridecpp_plugin_ui` |
+| 面板不出来 | `abi` 里没写 `"ui": 1`，或没导出 `ridecpp_plugin_ui` |
 | 装了插件要重开文件才生效 | 宿主会自动重挂，这是宿主的 bug 不是你的 |
 | `⌘Z` `⌘F` 突然全部失效 | 你的控件抢了键盘焦点，见下 |
 
@@ -585,9 +596,9 @@ cd examples/spacetime && ./build.sh
 |---|---|---|
 | `entry` | 1 | 描述格式不兼容 |
 | `command` | 1 | 命令交换格式不兼容 |
-| `ui` | **2** | 版本 2 加了 `panelHost` |
+| `ui` | 1 | UI 入口能力版本 |
 
-写 `{"abi": {"entry": 1, "ui": 2}}` 就是声明你按版本 2 的 UI 上下文布局来读字段。
+描述符中的 `ui` 表示入口能力。运行时的上下文版本由 `PluginUIContext.version` 单独提供。版本 2 引入了 `panelHost`，版本 3 在 `version` 后追加了 `documentPath: UnsafePointer<CChar>?`。先确认上下文版本至少为 3 再读取路径，并在回调返回前复制字符串。
 
 **版本不匹配直接拒绝加载**，不会「尽力兼容」—— 字段偏移读错比不加载危险得多。
 
