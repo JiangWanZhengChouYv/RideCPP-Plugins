@@ -16,6 +16,20 @@
       "homepage": "https://github.com/JiangWanZhengChouYv/RideCPP-Plugins"
     },
     {
+      "id": "com.ridecpp.trace",
+      "name": "推演",
+      "version": "0.1.0",
+      "author": "RideCPP",
+      "summary": "单步运行 C++，查看执行行、数组、变量和调用栈，回看已记录的步骤。",
+      "entry": "trace",
+      "download": "https://github.com/JiangWanZhengChouYv/RideCPP-Plugins/releases/download/plugin-trace-0.1.0/trace-0.1.0.zip",
+      "sha256": "7d636853a277c7ff0dbd8b7ebd7b99fd196c4788c19a9a670ab8f8b0367de607",
+      "capabilities": [
+        "ui"
+      ],
+      "homepage": "https://github.com/JiangWanZhengChouYv/RideCPP-Plugins"
+    },
+    {
       "id": "com.ridecpp.spacetime",
       "name": "时空分析",
       "version": "1.1.2",
